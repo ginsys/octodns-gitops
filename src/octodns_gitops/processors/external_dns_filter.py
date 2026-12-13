@@ -29,6 +29,9 @@ class ExternalDnsFilter(BaseProcessor):
         txt_prefix: Prefix used by external-dns for TXT records (default: 'extdns-')
         owner_id: Optional specific external-dns owner-id to filter
                   (default: None, matches any owner)
+        txt_wildcard_replacement: The value external-dns runs with as
+                  --txt-wildcard-replacement. It names the marker of '*.foo'
+                  after this label instead of the asterisk (default: None)
     """
 
     def __init__(
@@ -36,6 +39,7 @@ class ExternalDnsFilter(BaseProcessor):
         name: str,
         txt_prefix: str | None = None,
         owner_id: str | None = None,
+        txt_wildcard_replacement: str | None = None,
         **kwargs,
     ):
         super().__init__(name, **kwargs)
@@ -43,6 +47,7 @@ class ExternalDnsFilter(BaseProcessor):
         # TXT prefix used by external-dns (e.g., 'extdns-')
         self.txt_prefix = txt_prefix or "extdns-"
         self.owner_id = owner_id
+        self.txt_wildcard_replacement = txt_wildcard_replacement or None
         self._external_dns_records: set[tuple[str, str]] = set()
 
         log.info(
@@ -131,6 +136,22 @@ class ExternalDnsFilter(BaseProcessor):
 
         return False, None, None
 
+    def _managed_names(
+        self, hostname: str, record_type: str
+    ) -> set[tuple[str, str]]:
+        """
+        The (name, type) pairs that one ownership marker covers.
+
+        With a wildcard replacement, external-dns gives 'wildcard.foo' and
+        '*.foo' the same marker name, so both are left alone: skipping a
+        record costs less than deleting it.
+        """
+        pairs = {(hostname, record_type)}
+        label, dot, rest = hostname.partition(".")
+        if label == self.txt_wildcard_replacement:
+            pairs.add(("*" + dot + rest, record_type))
+        return pairs
+
     def _filter_txt_values(self, zone) -> int:
         """
         Filter individual TXT values containing heritage=external-dns.
@@ -211,7 +232,7 @@ class ExternalDnsFilter(BaseProcessor):
             )
             if is_external and original_name is not None and record_type is not None:
                 txt_records_to_remove.append(record)
-                managed_records.add((original_name, record_type))
+                managed_records |= self._managed_names(original_name, record_type)
                 log.info(
                     f"ExternalDnsFilter: found external-dns TXT marker: "
                     f"{record.name}.{existing.name} -> manages {original_name} ({record_type})"
@@ -341,7 +362,7 @@ class ExternalDnsFilter(BaseProcessor):
             )
             if is_external and original_name is not None and record_type is not None:
                 txt_records_to_remove.append(record)
-                managed_records.add((original_name, record_type))
+                managed_records |= self._managed_names(original_name, record_type)
                 log.info(
                     f"ExternalDnsFilter: found external-dns TXT marker in source: "
                     f"{record.name}.{desired.name} -> manages {original_name} ({record_type})"

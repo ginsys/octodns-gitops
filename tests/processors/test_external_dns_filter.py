@@ -628,3 +628,81 @@ class TestProcessSourceAndTargetZones:
             desired, existing, None
         )
         assert result == (desired, existing)
+
+
+class TestWildcardReplacement:
+    """external-dns --txt-wildcard-replacement: the marker of *.apps is
+    named after the replacement label, not after the asterisk."""
+
+    @staticmethod
+    def marker(name: str) -> MockRecord:
+        return MockRecord(name, "TXT", ["heritage=external-dns"])
+
+    @staticmethod
+    def pairs(zone) -> set[tuple[str, str]]:
+        return {(r.name, r._type) for r in zone.records}
+
+    def zone(self, *records) -> MockZone:
+        return MockZone("example.com.", list(records))
+
+    @pytest.fixture
+    def filter_instance(self):
+        return ExternalDnsFilter("test", txt_wildcard_replacement="wildcard")
+
+    @pytest.mark.parametrize(
+        ("marker_name", "record_name"),
+        [("extdns-a.wildcard.apps", "*.apps"), ("extdns-a.wildcard", "*")],
+    )
+    def test_wildcard_is_left_alone(self, filter_instance, marker_name, record_name):
+        existing = self.zone(
+            self.marker(marker_name),
+            MockRecord(record_name, "A", ["1.2.3.4"]),
+            MockRecord("keep", "A", ["5.6.7.8"]),
+        )
+        desired = self.zone(MockRecord(record_name, "A", ["1.2.3.4"]))
+
+        filter_instance.process_target_zone(existing, None)
+        filter_instance.process_source_and_target_zones(desired, existing, None)
+
+        assert self.pairs(existing) == {("keep", "A")}
+        assert self.pairs(desired) == set()
+
+    def test_wildcard_in_source_zone(self, filter_instance):
+        source = self.zone(
+            self.marker("extdns-a.wildcard.apps"),
+            MockRecord("*.apps", "A", ["1.2.3.4"]),
+        )
+
+        assert self.pairs(filter_instance.process_source_zone(source, None)) == set()
+
+    def test_literal_name_is_left_alone_too(self, filter_instance):
+        """external-dns gives wildcard.apps and *.apps one marker name."""
+        existing = self.zone(
+            self.marker("extdns-a.wildcard.apps"),
+            MockRecord("wildcard.apps", "A", ["1.2.3.4"]),
+        )
+
+        filter_instance.process_target_zone(existing, None)
+
+        assert self.pairs(existing) == set()
+
+    def test_label_elsewhere_is_not_mapped(self, filter_instance):
+        existing = self.zone(
+            self.marker("extdns-a.api.wildcard.apps"),
+            MockRecord("*.apps", "A", ["1.2.3.4"]),
+        )
+
+        filter_instance.process_target_zone(existing, None)
+
+        assert ("*.apps", "A") in self.pairs(existing)
+
+    def test_unset_keeps_the_label_literal(self):
+        existing = self.zone(
+            self.marker("extdns-a.wildcard.apps"),
+            MockRecord("wildcard.apps", "A", ["1.2.3.4"]),
+            MockRecord("*.apps", "A", ["5.6.7.8"]),
+        )
+
+        ExternalDnsFilter("test").process_target_zone(existing, None)
+
+        assert self.pairs(existing) == {("*.apps", "A")}

@@ -32,7 +32,9 @@ processors:
 ```
 
 - **AcmeFilter**: Ignores `_acme-challenge` records (managed by certificate authorities)
-- **ExternalDnsFilter**: Ignores records managed by external-dns
+- **ExternalDnsFilter**: Ignores records managed by external-dns. If external-dns runs with
+  `--txt-wildcard-replacement=<label>`, set `txt_wildcard_replacement: <label>` here as well, or an
+  apply plans to delete its wildcard records
 
 ### Logging Filters
 

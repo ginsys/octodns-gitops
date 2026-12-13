@@ -47,8 +47,10 @@ class ExternalDnsFilter(BaseProcessor):
         # TXT prefix used by external-dns (e.g., 'extdns-')
         self.txt_prefix = txt_prefix or "extdns-"
         self.owner_id = owner_id
-        self.txt_wildcard_replacement = txt_wildcard_replacement or None
-        self._external_dns_records: set[tuple[str, str]] = set()
+        # octoDNS lower-cases record names, so compare in lower case.
+        self.txt_wildcard_replacement = (txt_wildcard_replacement or "").lower() or None
+        # Per zone name: octoDNS shares one processor between zones it plans in parallel.
+        self._external_dns_records: dict[str, set[tuple[str, str]]] = {}
 
         log.info(
             f"ExternalDnsFilter: initialized with txt_prefix={self.txt_prefix}, "
@@ -269,7 +271,7 @@ class ExternalDnsFilter(BaseProcessor):
         # source, so process_source_and_target_zones() relies on this set to
         # strip the same records from the desired zone. Assigned fresh on every
         # call so it resets per zone/target.
-        self._external_dns_records = managed_records
+        self._external_dns_records[existing.name] = managed_records
 
         # Filter individual TXT values containing heritage=external-dns
         txt_modified = self._filter_txt_values(existing)
@@ -311,13 +313,12 @@ class ExternalDnsFilter(BaseProcessor):
         Returns:
             tuple: (desired, existing)
         """
-        if not self._external_dns_records:
+        owned = self._external_dns_records.get(desired.name)
+        if not owned:
             return desired, existing
 
         records_to_remove = [
-            record
-            for record in desired.records
-            if (record.name, record._type) in self._external_dns_records
+            record for record in desired.records if (record.name, record._type) in owned
         ]
 
         for record in records_to_remove:

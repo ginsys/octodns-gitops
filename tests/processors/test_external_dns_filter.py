@@ -686,6 +686,43 @@ class TestWildcardReplacement:
 
         assert self.pairs(existing) == set()
 
+    def test_label_is_matched_without_case(self):
+        """octoDNS lower-cases record names; the setting may not be."""
+        existing = self.zone(
+            self.marker("extdns-a.wildcard.apps"),
+            MockRecord("*.apps", "A", ["1.2.3.4"]),
+        )
+
+        ExternalDnsFilter(
+            "test", txt_wildcard_replacement="WildCard"
+        ).process_target_zone(existing, None)
+
+        assert self.pairs(existing) == set()
+
+    def test_another_zone_planned_in_between(self, filter_instance):
+        """octoDNS shares one processor between zones planned in parallel."""
+        ours = self.zone(
+            self.marker("extdns-a.wildcard.apps"),
+            MockRecord("*.apps", "A", ["1.2.3.4"]),
+        )
+        theirs = MockZone(
+            "example.org.",
+            [
+                self.marker("extdns-a.wildcard.web"),
+                MockRecord("*.web", "A", ["5.6.7.8"]),
+            ],
+        )
+        desired = self.zone(
+            MockRecord("*.apps", "A", ["1.2.3.4"]),
+            MockRecord("*.web", "A", ["9.9.9.9"]),
+        )
+
+        filter_instance.process_target_zone(ours, None)
+        filter_instance.process_target_zone(theirs, None)
+        filter_instance.process_source_and_target_zones(desired, ours, None)
+
+        assert self.pairs(desired) == {("*.web", "A")}
+
     def test_label_elsewhere_is_not_mapped(self, filter_instance):
         existing = self.zone(
             self.marker("extdns-a.api.wildcard.apps"),

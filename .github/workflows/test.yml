@@ -6,7 +6,8 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Do not run pull-request code or arbitrary branches on the office ARC pool.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GINSYS_USE_ARC == 'true' && 'autops-kube-ginsys' || 'ubuntu-latest' }}
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
